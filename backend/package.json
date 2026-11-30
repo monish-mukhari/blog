@@ -14,7 +14,7 @@
     "hono": "4.13.16"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20240529.0",
+    "@cloudflare/workers-types": "5.20261129.1",
     "prisma": "7.10.1",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
