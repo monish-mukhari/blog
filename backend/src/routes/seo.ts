@@ -1,15 +1,14 @@
 import { Hono } from 'hono';
 import { createMarkdownPreview } from '../blog-utils';
-import { createDatabase } from '../db';
+import { getDatabase } from '../db';
 import { escapeHtml, renderMarkdown } from '../markdown';
-import { publishDueStories } from '../publishing';
 
 type Env = {
   Bindings: { DATABASE_URL: string; FRONTEND_URL?: string };
 };
 
 export const seoRouter = new Hono<Env>();
-const db = createDatabase;
+const db = getDatabase;
 
 const escapeXml = (value: string) =>
   value.replace(/[<>&'\"]/g, (character) => {
@@ -27,8 +26,7 @@ const frontendOrigin = (requestUrl: string, configuredOrigin?: string) =>
   (configuredOrigin || new URL(requestUrl).origin).replace(/\/$/, '');
 
 seoRouter.get('/sitemap.xml', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const origin = frontendOrigin(context.req.url, context.env.FRONTEND_URL);
   const posts = await prisma.post.findMany({
     where: { published: true },
@@ -46,8 +44,7 @@ seoRouter.get('/sitemap.xml', async (context) => {
 });
 
 seoRouter.get('/rss.xml', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const origin = frontendOrigin(context.req.url, context.env.FRONTEND_URL);
   const posts = await prisma.post.findMany({
     where: { published: true },
@@ -173,8 +170,7 @@ const storyDocument = (
 };
 
 seoRouter.get('/render/:slug', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const post = await prisma.post.findFirst({
     where: { slug: context.req.param('slug'), published: true },
     select: storySelection
@@ -184,8 +180,7 @@ seoRouter.get('/render/:slug', async (context) => {
 });
 
 seoRouter.get('/share/:slug', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const origin = frontendOrigin(context.req.url, context.env.FRONTEND_URL);
   const post = await prisma.post.findFirst({
     where: { slug: context.req.param('slug'), published: true },

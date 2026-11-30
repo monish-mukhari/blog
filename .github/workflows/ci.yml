@@ -2,7 +2,7 @@ name: Continuous integration
 
 on:
   push:
-    branches: [main]
+    branches: [main, master]
   pull_request:
 
 permissions:
@@ -19,26 +19,30 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: |
             common/package-lock.json
             backend/package-lock.json
             frontend/package-lock.json
 
-      - name: Install and verify shared schemas
+      - name: Install shared schemas
         working-directory: common
-        run: |
-          npm ci
-          npm run typecheck
+        run: npm ci
 
       - name: Install and verify Worker API
         working-directory: backend
+        env:
+          DATABASE_URL: postgresql://unused:unused@unused.neon.tech/unused
         run: |
           npm ci
           npx prisma generate
           npm run typecheck
           npm test
+
+      - name: Verify shared schemas
+        working-directory: common
+        run: ../backend/node_modules/.bin/tsc --noEmit
 
       - name: Install and verify frontend
         working-directory: frontend
@@ -47,3 +51,4 @@ jobs:
           npm run format:check
           npm run lint
           npm run build
+          node --experimental-strip-types --test tests/reading-progress.test.mjs

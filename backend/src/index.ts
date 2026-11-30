@@ -7,19 +7,12 @@ import { userRouter } from './routes/user';
 import { learningRouter } from './routes/learning';
 import { communityRouter } from './routes/community';
 import { logError, logEvent, reportError } from './observability';
-import { createDatabase } from './db';
-import { publishDueStories } from './publishing';
-import { sendDueDigests } from './digests';
-
-type Bindings = {
-  DATABASE_URL: string;
-  JWT_SECRET: string;
-  FRONTEND_URL?: string;
-  ERROR_MONITOR_URL?: string;
-  ERROR_MONITOR_TOKEN?: string;
-  DIGEST_WEBHOOK_URL?: string;
-  DIGEST_WEBHOOK_TOKEN?: string;
-};
+import { closeDatabase, getDatabase } from './db';
+import { coordinatorRequest } from './coordinator';
+import { publicCache } from './public-cache';
+import type { Bindings } from './env';
+import { isDatabaseUnavailable } from './database-errors';
+export { DatabaseCoordinator } from './coordinator';
 
 const app = new Hono<{
   Bindings: Bindings;
@@ -30,7 +23,11 @@ app.use('*', async (context, next) => {
   const startedAt = Date.now();
   context.set('requestId', requestId);
   context.header('X-Request-ID', requestId);
-  await next();
+  try {
+    await next();
+  } finally {
+    await closeDatabase(context);
+  }
   logEvent('request_completed', {
     requestId,
     method: context.req.method,
@@ -52,9 +49,10 @@ app.use(
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
   })
 );
+app.use('*', publicCache);
 app.get('/health', (context) => context.json({ status: 'ok' }));
 app.get('/media/:id', async (context) => {
-  const media = await serveMedia(context.env.DATABASE_URL, context.req.param('id'));
+  const media = await serveMedia(getDatabase(context), context.req.param('id'));
   if (!media) return context.json({ error: 'Image not found.' }, 404);
   return new Response(media.data, {
     headers: {
@@ -79,6 +77,17 @@ app.onError((error, context) => {
     path: context.req.path
   });
   reportError(context, error);
+  if (isDatabaseUnavailable(error)) {
+    context.header('Retry-After', '3600');
+    return context.json(
+      {
+        error: 'The database is temporarily unavailable. Please try again later.',
+        code: 'DATABASE_UNAVAILABLE',
+        requestId: context.get('requestId')
+      },
+      503
+    );
+  }
   return context.json(
     { error: 'Internal server error', code: 'INTERNAL_ERROR', requestId: context.get('requestId') },
     500
@@ -90,11 +99,9 @@ export { app };
 export default {
   fetch: app.fetch,
   async scheduled(_event: ScheduledEvent, env: Bindings, context: ExecutionContext) {
-    const prisma = createDatabase(env.DATABASE_URL);
     context.waitUntil(
-      Promise.all([publishDueStories(prisma), sendDueDigests(prisma, env)]).then(([published, digests]) => {
-        logEvent('scheduled_publication_completed', { published });
-        logEvent('scheduled_digest_completed', { digests });
+      coordinatorRequest(env, '/reconcile', { method: 'POST' }).then((response) => {
+        if (!response.ok) throw new Error('Daily schedule reconciliation failed.');
       })
     );
   }

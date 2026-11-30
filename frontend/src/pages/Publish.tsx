@@ -247,7 +247,7 @@ export const Publish = () => {
     if (!dirty || (!title && !excerpt && !content)) return;
     storeLocally();
     setStatus(serverDraftsUnavailable ? 'Saving on this device…' : 'Syncing draft…');
-    const timer = window.setTimeout(() => void persistDraft(true), 900);
+    const timer = window.setTimeout(() => void persistDraft(true), 5000);
     return () => window.clearTimeout(timer);
   }, [
     content,

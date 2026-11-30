@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client/edge';
+import { Prisma } from '../generated/prisma/client';
 import { Hono } from 'hono';
 import { verify } from 'hono/jwt';
 import { createBlogInput, draftBlogInput, scheduleBlogInput, updateBlogInput } from '@monish21/medium-common';
@@ -8,16 +8,18 @@ import {
   createStorySlug,
   parseStoryListOptions
 } from '../blog-utils';
-import { createDatabase } from '../db';
-import { publishDraft, publishDueStories, saveRevision } from '../publishing';
+import { getDatabase } from '../db';
+import { publishDraft, saveRevision } from '../publishing';
+import { schedulePublication } from '../coordinator';
+import type { Bindings } from '../env';
 
 type Env = {
-  Bindings: { DATABASE_URL: string; JWT_SECRET: string };
+  Bindings: Bindings;
   Variables: { userId: string | undefined };
 };
 
 export const blogRouter = new Hono<Env>();
-const db = createDatabase;
+const db = getDatabase;
 
 const unauthorized = (message = 'Please sign in to continue.') => ({ error: message });
 
@@ -88,7 +90,7 @@ blogRouter.post('/', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const body = await context.req.json();
   const parsed = createBlogInput.safeParse(body);
   if (!parsed.success) {
@@ -128,7 +130,7 @@ blogRouter.put('/', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const body = await context.req.json();
   const parsed = updateBlogInput.safeParse(body);
   if (!parsed.success) return context.json({ error: 'Invalid story content.' }, 400);
@@ -163,7 +165,7 @@ blogRouter.post('/drafts', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const parsed = draftBlogInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Invalid draft content.' }, 400);
   if (!(await ownsSeries(prisma, userId, parsed.data.seriesId)))
@@ -213,7 +215,7 @@ blogRouter.get('/drafts/:id', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const draft = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: false },
     select: {
@@ -250,7 +252,7 @@ blogRouter.get('/mine', async (context) => {
   if (!userId) return context.json(unauthorized(), 401);
 
   const status = context.req.query('status');
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const posts = await prisma.post.findMany({
     where: {
       authorId: userId,
@@ -299,7 +301,7 @@ blogRouter.post('/:id/publish', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const post = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: false },
     select: { id: true, title: true, content: true }
@@ -325,7 +327,7 @@ blogRouter.get('/manage/:id', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId },
     select: {
@@ -364,7 +366,7 @@ blogRouter.post('/:id/edit', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const source = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: true }
   });
@@ -412,7 +414,7 @@ blogRouter.post('/:id/duplicate', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const source = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId }
   });
@@ -453,7 +455,7 @@ blogRouter.post('/:id/unpublish', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: true }
   });
@@ -477,7 +479,7 @@ blogRouter.post('/:id/schedule', async (context) => {
     return context.json({ error: 'Schedule publication at least one minute in the future.' }, 400);
   }
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: false },
     select: { id: true, slug: true, title: true, content: true }
@@ -487,6 +489,7 @@ blogRouter.post('/:id/schedule', async (context) => {
     return context.json({ error: 'Complete the title and story before scheduling.' }, 400);
   }
 
+  await schedulePublication(context.env, scheduledAt.getTime());
   await prisma.post.update({
     where: { id: story.id },
     data: {
@@ -500,7 +503,7 @@ blogRouter.post('/:id/schedule', async (context) => {
 blogRouter.delete('/:id/schedule', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const result = await prisma.post.updateMany({
     where: { id: context.req.param('id'), authorId: userId, published: false },
     data: { scheduledAt: null }
@@ -512,7 +515,7 @@ blogRouter.delete('/:id/schedule', async (context) => {
 blogRouter.get('/:id/revisions', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId },
     select: { id: true }
@@ -529,7 +532,7 @@ blogRouter.get('/:id/revisions', async (context) => {
 blogRouter.post('/:id/revisions/:revisionId/restore', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId }
   });
@@ -566,15 +569,14 @@ blogRouter.delete('/:id', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const result = await prisma.post.deleteMany({ where: { id: context.req.param('id'), authorId: userId } });
   if (!result.count) return context.json({ error: 'Story not found.' }, 404);
   return context.body(null, 204);
 });
 
 blogRouter.get('/bulk', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const userId = context.get('userId');
   const followingOnly = context.req.query('following') === 'true';
   const { page, limit, search, topic, savedOnly, sort } = parseStoryListOptions({
@@ -645,12 +647,9 @@ blogRouter.get('/bulk', async (context) => {
         publishedAt: true,
         createdAt: true,
         author: { select: { id: true, name: true, username: true, headline: true, avatarUrl: true } },
-        readingProgress: {
-          where: { userId: userId || '__anonymous__' },
-          select: { progress: true }
-        },
-        bookmarks: { where: { userId: userId || '__anonymous__' }, select: { userId: true } },
-        claps: { where: { userId: userId || '__anonymous__' }, select: { userId: true } },
+        readingProgress: userId ? { where: { userId }, select: { progress: true } } : false,
+        bookmarks: userId ? { where: { userId }, select: { userId: true } } : false,
+        claps: userId ? { where: { userId }, select: { userId: true } } : false,
         _count: { select: { claps: true } }
       }
     }),
@@ -662,10 +661,10 @@ blogRouter.get('/bulk', async (context) => {
       ...blog,
       contentPreview: createMarkdownPreview(content),
       readingTime: calculateReadingTime(content),
-      saved: bookmarks.length > 0,
-      liked: claps.length > 0,
+      saved: (bookmarks?.length || 0) > 0,
+      liked: (claps?.length || 0) > 0,
       clapCount: _count.claps,
-      readingProgress: readingProgress[0]?.progress || 0
+      readingProgress: readingProgress?.[0]?.progress || 0
     })),
     pagination: { page, limit, total, hasMore: page * limit < total }
   });
@@ -675,7 +674,7 @@ blogRouter.post('/:id/bookmark', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const postId = context.req.param('id');
   const body = await context.req.json<{ saved?: boolean }>();
   if (typeof body.saved !== 'boolean') return context.json({ error: 'A saved state is required.' }, 400);
@@ -695,7 +694,7 @@ blogRouter.post('/:id/clap', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const postId = context.req.param('id');
   const body = await context.req.json<{ liked?: boolean }>();
   if (typeof body.liked !== 'boolean') return context.json({ error: 'A liked state is required.' }, 400);
@@ -716,7 +715,7 @@ blogRouter.post('/author/:id/follow', async (context) => {
   const followerId = context.get('userId');
   if (!followerId) return context.json(unauthorized(), 401);
 
-  const prisma = db(context.env.DATABASE_URL);
+  const prisma = db(context);
   const followingId = context.req.param('id');
   const body = await context.req.json<{ followed?: boolean }>();
   if (typeof body.followed !== 'boolean')
@@ -754,8 +753,7 @@ blogRouter.post('/author/:id/follow', async (context) => {
 });
 
 blogRouter.get('/:identifier', async (context) => {
-  const prisma = db(context.env.DATABASE_URL);
-  await publishDueStories(prisma);
+  const prisma = db(context);
   const userId = context.get('userId');
   const blog = await prisma.post.findFirst({
     where: {
@@ -784,10 +782,7 @@ blogRouter.get('/:identifier', async (context) => {
         orderBy: { position: 'asc' },
         select: { id: true, question: true, options: true, position: true }
       },
-      readingProgress: {
-        where: { userId: userId || '__anonymous__' },
-        select: { progress: true }
-      },
+      readingProgress: userId ? { where: { userId }, select: { progress: true } } : false,
       publishedAt: true,
       createdAt: true,
       author: {
@@ -798,12 +793,12 @@ blogRouter.get('/:identifier', async (context) => {
           headline: true,
           bio: true,
           avatarUrl: true,
-          followers: { where: { followerId: userId || '__anonymous__' }, select: { followerId: true } },
+          followers: userId ? { where: { followerId: userId }, select: { followerId: true } } : false,
           _count: { select: { followers: true } }
         }
       },
-      bookmarks: { where: { userId: userId || '__anonymous__' }, select: { userId: true } },
-      claps: { where: { userId: userId || '__anonymous__' }, select: { userId: true } },
+      bookmarks: userId ? { where: { userId }, select: { userId: true } } : false,
+      claps: userId ? { where: { userId }, select: { userId: true } } : false,
       _count: { select: { claps: true } }
     }
   });
@@ -831,10 +826,10 @@ blogRouter.get('/:identifier', async (context) => {
   return context.json({
     blog: {
       ...story,
-      saved: bookmarks.length > 0,
-      liked: claps.length > 0,
+      saved: (bookmarks?.length || 0) > 0,
+      liked: (claps?.length || 0) > 0,
       clapCount: _count.claps,
-      readingProgress: readingProgress[0]?.progress || 0,
+      readingProgress: readingProgress?.[0]?.progress || 0,
       seriesStories,
       relatedStories,
       author: {
@@ -844,7 +839,7 @@ blogRouter.get('/:identifier', async (context) => {
         headline: author.headline,
         bio: author.bio,
         avatarUrl: author.avatarUrl,
-        followed: author.followers.length > 0,
+        followed: (author.followers?.length || 0) > 0,
         followerCount: author._count.followers
       }
     }

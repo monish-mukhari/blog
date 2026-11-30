@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { commentInput, profileInput, reportInput } from '@monish21/medium-common';
-import { createDatabase } from '../db';
+import { getDatabase } from '../db';
 import { readUserId } from '../request-auth';
 
 type Env = {
@@ -32,7 +32,7 @@ const publicProfileSelect = {
 communityRouter.get('/profile/me', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const profile = await createDatabase(context.env.DATABASE_URL).user.findUnique({
+  const profile = await getDatabase(context).user.findUnique({
     where: { id: userId },
     select: {
       id: true,
@@ -56,7 +56,7 @@ communityRouter.put('/profile/me', async (context) => {
   const parsed = profileInput.safeParse(await context.req.json());
   if (!parsed.success)
     return context.json({ error: 'Check your username, profile text, URLs, and digest preference.' }, 400);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const taken = await prisma.user.findFirst({
     where: { username: parsed.data.username, NOT: { id: userId } },
     select: { id: true }
@@ -80,7 +80,7 @@ communityRouter.put('/profile/me', async (context) => {
 communityRouter.get('/profile/:identifier', async (context) => {
   const viewerId = context.get('userId');
   const identifier = context.req.param('identifier').toLowerCase();
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const profile = await prisma.user.findFirst({
     where: { OR: [{ id: identifier }, { username: identifier }] },
     select: {
@@ -114,7 +114,7 @@ communityRouter.get('/profile/:identifier', async (context) => {
 
 communityRouter.get('/profile/:identifier/stories', async (context) => {
   const identifier = context.req.param('identifier').toLowerCase();
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const author = await prisma.user.findFirst({
     where: { OR: [{ id: identifier }, { username: identifier }] },
     select: { id: true }
@@ -139,7 +139,7 @@ communityRouter.get('/profile/:identifier/stories', async (context) => {
 
 communityRouter.get('/posts/:postId/comments', async (context) => {
   const viewerId = context.get('userId');
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const hiddenUsers = viewerId
     ? await prisma.user.findUnique({
         where: { id: viewerId },
@@ -182,7 +182,7 @@ communityRouter.post('/posts/:postId/comments', async (context) => {
   if (!parsed.success)
     return context.json({ error: 'Comments must be between 1 and 3,000 characters.' }, 400);
   const postId = context.req.param('postId');
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const post = await prisma.post.findFirst({
     where: { id: postId, published: true },
     select: { id: true, authorId: true, title: true }
@@ -251,7 +251,7 @@ communityRouter.patch('/comments/:id', async (context) => {
   if (!userId) return context.json(unauthorized(), 401);
   const parsed = commentInput.pick({ body: true }).safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Enter a valid comment.' }, 400);
-  const result = await createDatabase(context.env.DATABASE_URL).comment.updateMany({
+  const result = await getDatabase(context).comment.updateMany({
     where: { id: context.req.param('id'), authorId: userId, status: 'visible' },
     data: { body: parsed.data.body }
   });
@@ -262,7 +262,7 @@ communityRouter.patch('/comments/:id', async (context) => {
 communityRouter.delete('/comments/:id', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const comment = await prisma.comment.findUnique({
     where: { id: context.req.param('id') },
     select: { authorId: true, post: { select: { authorId: true } } }
@@ -279,7 +279,7 @@ communityRouter.delete('/comments/:id', async (context) => {
 communityRouter.get('/notifications', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const [notifications, unread] = await Promise.all([
     prisma.notification.findMany({
       where: { recipientId: userId },
@@ -304,7 +304,7 @@ communityRouter.post('/notifications/read', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
   const body = await context.req.json<{ ids?: string[] }>().catch(() => ({ ids: undefined }));
-  await createDatabase(context.env.DATABASE_URL).notification.updateMany({
+  await getDatabase(context).notification.updateMany({
     where: { recipientId: userId, readAt: null, ...(body.ids?.length ? { id: { in: body.ids } } : {}) },
     data: { readAt: new Date() }
   });
@@ -320,7 +320,7 @@ communityRouter.post('/users/:id/:action', async (context) => {
     return context.json({ error: 'Invalid safety action.' }, 400);
   const body = await context.req.json<{ enabled?: boolean }>();
   if (typeof body.enabled !== 'boolean') return context.json({ error: 'An enabled state is required.' }, 400);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   if (action === 'block') {
     if (body.enabled) {
       await prisma.userBlock.upsert({
@@ -353,7 +353,7 @@ communityRouter.post('/reports', async (context) => {
   const parsed = reportInput.safeParse(await context.req.json());
   if (!parsed.success || ![parsed.data.postId, parsed.data.commentId, parsed.data.userId].some(Boolean))
     return context.json({ error: 'Choose content and a valid report reason.' }, 400);
-  const report = await createDatabase(context.env.DATABASE_URL).contentReport.create({
+  const report = await getDatabase(context).contentReport.create({
     data: {
       reporterId: userId,
       reportedUserId: parsed.data.userId,

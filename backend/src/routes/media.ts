@@ -1,7 +1,7 @@
 import { mediaUploadInput } from '@monish21/medium-common';
 import { Hono } from 'hono';
 import { verify } from 'hono/jwt';
-import { createDatabase } from '../db';
+import { getDatabase, type Database } from '../db';
 
 type Env = {
   Bindings: { DATABASE_URL: string; JWT_SECRET: string };
@@ -45,7 +45,7 @@ mediaRouter.post('/', async (context) => {
     return context.json({ error: 'The processed image must be smaller than 3 MB.' }, 413);
   }
 
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const media = await prisma.mediaAsset.create({
     data: {
       ownerId,
@@ -64,7 +64,7 @@ mediaRouter.post('/', async (context) => {
 mediaRouter.delete('/:id', async (context) => {
   const ownerId = context.get('userId');
   if (!ownerId) return context.json({ error: 'Please sign in to manage images.' }, 401);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const result = await prisma.mediaAsset.deleteMany({
     where: { id: context.req.param('id'), ownerId }
   });
@@ -72,8 +72,7 @@ mediaRouter.delete('/:id', async (context) => {
   return context.body(null, 204);
 });
 
-export const serveMedia = async (databaseUrl: string, id: string) => {
-  const prisma = createDatabase(databaseUrl);
+export const serveMedia = async (prisma: Database, id: string) => {
   return prisma.mediaAsset.findUnique({
     where: { id },
     select: { data: true, mimeType: true, alt: true }

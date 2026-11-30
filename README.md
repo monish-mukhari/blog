@@ -42,7 +42,7 @@ Current delivery status, implementation context, and next phases are maintained 
 ```mermaid
 flowchart LR
     Browser[React frontend] -->|HTTPS + JWT| Worker[Cloudflare Worker API]
-    Worker -->|Prisma Accelerate| Database[(Neon PostgreSQL)]
+    Worker -->|Neon driver adapter| Database[(Neon PostgreSQL)]
     Vercel[Vercel] --> Browser
     Cloudflare[Cloudflare Workers] --> Worker
 ```
@@ -54,7 +54,7 @@ flowchart LR
 | API client       | Axios                                 |
 | Backend          | Hono on Cloudflare Workers            |
 | Database         | Neon PostgreSQL                       |
-| ORM              | Prisma with Prisma Accelerate         |
+| ORM              | Prisma with Neon driver adapter         |
 | Validation       | Zod                                   |
 | Frontend hosting | Vercel                                |
 | API hosting      | Cloudflare Workers                    |
@@ -71,10 +71,10 @@ blog/
 
 ## Prerequisites
 
-- Node.js 18 or newer
+- Node.js 22 or newer
 - npm
 - A Neon PostgreSQL database
-- A Prisma Accelerate connection for the Cloudflare runtime
+- A pooled Neon PostgreSQL connection for the Cloudflare runtime
 - A Cloudflare account for API deployment
 - A Vercel account for frontend deployment
 
@@ -115,7 +115,7 @@ Never commit `.env`, `.dev.vars`, database credentials, or JWT secrets. These fi
 For local Worker development, create `backend/.dev.vars`:
 
 ```env
-DATABASE_URL="prisma://YOUR_PRISMA_ACCELERATE_URL"
+DATABASE_URL="postgresql://USER:PASSWORD@YOUR-NEON-ENDPOINT-pooler.REGION.aws.neon.tech/DATABASE?sslmode=require"
 JWT_SECRET="YOUR_RANDOM_SECRET"
 ```
 
@@ -149,7 +149,7 @@ Open `http://localhost:5173`.
 | Variable       | Used by           | Description                                          |
 | -------------- | ----------------- | ---------------------------------------------------- |
 | `DATABASE_URL` | Prisma CLI        | Direct Neon URL when applying migrations             |
-| `DATABASE_URL` | Cloudflare Worker | Prisma Accelerate `prisma://` runtime URL            |
+| `DATABASE_URL` | Cloudflare Worker | Pooled Neon PostgreSQL runtime URL            |
 | `JWT_SECRET`   | Cloudflare Worker | Secret used to sign and verify authentication tokens |
 | `FRONTEND_URL` | Cloudflare Worker | Deployed frontend origin used by CORS and canonical SEO URLs |
 | `ERROR_MONITOR_URL` | Cloudflare Worker | Optional HTTPS webhook for structured production error events |
@@ -178,7 +178,7 @@ npm run preview   # Preview the production build locally
 npm run dev       # Start the Worker locally with Wrangler
 npm run test      # Run backend unit and route tests
 npm run typecheck # Type-check the Worker without emitting files
-npm run deploy    # Generate the engine-free Prisma client and deploy
+npm run deploy    # Generate the Workerd Prisma client and deploy
 ```
 
 ## API routes
@@ -289,7 +289,7 @@ npm run lint
 npm run build
 
 cd ../backend
-npx prisma generate --no-engine
+npx prisma generate
 npx tsc --noEmit
 npm test
 ```
@@ -317,3 +317,5 @@ Then confirm:
 3. Run the frontend lint and production build.
 4. Run the backend TypeScript check.
 5. Open a pull request describing the behavior and verification performed.
+
+See [database operations](docs/DATABASE_OPERATIONS.md) for the direct Neon connection migration, atomic deployment steps, cache behavior, and compute monitoring.

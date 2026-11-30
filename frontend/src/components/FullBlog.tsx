@@ -12,6 +12,7 @@ import { Icon } from './Icon';
 import { MarkdownArticle } from './MarkdownArticle';
 import { LearningOverview, ReaderNotes, StoryConnections, StoryQuiz, TableOfContents } from './StoryLearning';
 import { Discussion } from './Discussion';
+import { shouldSaveReadingProgress } from '../lib/reading-progress';
 
 const auth = () => ({ Authorization: `Bearer ${localStorage.getItem('token') || ''}` });
 export const FullBlog = ({ blog }: { blog: Blog }) => {
@@ -53,6 +54,9 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
   useEffect(() => {
     if (!localStorage.getItem('token')) return;
     let timer = 0;
+    let saving = false;
+    let disposed = false;
+    lastSavedProgress.current = blog.readingProgress || 0;
     const updateProgress = () => {
       const article = document.getElementById('story-content');
       if (!article) return;
@@ -60,24 +64,38 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
       const distance = Math.max(1, article.offsetHeight - window.innerHeight * 0.5);
       const next = Math.max(0, Math.min(1, (window.scrollY - start + window.innerHeight * 0.35) / distance));
       setProgress(next);
-      if (next - lastSavedProgress.current < 0.05 && next < 0.95) return;
       window.clearTimeout(timer);
+      if (saving || !shouldSaveReadingProgress(lastSavedProgress.current, next)) return;
       timer = window.setTimeout(() => {
-        lastSavedProgress.current = next;
-        void axios.put(
-          `${BACKEND_URL}/api/v1/learning/stories/${blog.id}/progress`,
-          { progress: next },
-          { headers: auth() }
-        );
-      }, 500);
+        saving = true;
+        let saved = false;
+        void axios
+          .put(
+            `${BACKEND_URL}/api/v1/learning/stories/${blog.id}/progress`,
+            { progress: next },
+            { headers: auth() }
+          )
+          .then(() => {
+            saved = true;
+            if (!disposed) lastSavedProgress.current = next;
+          })
+          .catch(() => {
+            // Keep the last confirmed value so a later scroll can retry.
+          })
+          .finally(() => {
+            saving = false;
+            if (!disposed && saved) updateProgress();
+          });
+      }, 1500);
     };
     window.addEventListener('scroll', updateProgress, { passive: true });
     updateProgress();
     return () => {
+      disposed = true;
       window.removeEventListener('scroll', updateProgress);
       window.clearTimeout(timer);
     };
-  }, [blog.id]);
+  }, [blog.id, blog.readingProgress]);
 
   useEffect(() => {
     const saved = blog.readingProgress || 0;

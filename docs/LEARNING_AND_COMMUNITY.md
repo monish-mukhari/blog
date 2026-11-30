@@ -66,6 +66,6 @@ No provider credential or vendor-specific API is committed to the repository. Pr
 
 - Apply both `20261011180000_learning_and_community` and `20261011183000_digest_delivery_and_constraints`.
 - Deploy the Worker before deploying the updated frontend.
-- Keep the five-minute Worker cron enabled for scheduled publication and digest delivery.
+- Keep the daily Worker cron enabled for digest delivery and schedule reconciliation. Durable Object alarms handle scheduled publication.
 - Configure the optional digest webhook variables before expecting email delivery.
 - Complete the production smoke-test checklist in `PROJECT_STATUS.md` after deployment.

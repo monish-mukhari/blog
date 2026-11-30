@@ -7,7 +7,7 @@ export const logEvent = (event: string, details: Record<string, unknown>) => {
   console.log(JSON.stringify({ level: 'info', event, timestamp: new Date().toISOString(), ...details }));
 };
 
-export const logError = (event: string, error: unknown, details: Record<string, unknown>) => {
+export const logError = (event: string, error: unknown, details: Record<string, unknown> = {}) => {
   const normalized = error instanceof Error ? error : new Error(String(error));
   console.error(
     JSON.stringify({

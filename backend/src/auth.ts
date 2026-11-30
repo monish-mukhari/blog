@@ -10,7 +10,7 @@ const base64ToBytes = (value: string) => Uint8Array.from(atob(value), (character
 const derive = async (password: string, salt: Uint8Array, iterations: number) => {
   const key = await crypto.subtle.importKey('raw', encoder.encode(password), 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations },
+    { name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(salt).buffer, iterations },
     key,
     256
   );

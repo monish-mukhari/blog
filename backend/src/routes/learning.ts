@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { progressInput, quizAttemptInput, readerNoteInput, seriesInput } from '@monish21/medium-common';
-import { createDatabase } from '../db';
+import { getDatabase } from '../db';
 import { createStorySlug } from '../blog-utils';
 import { readUserId } from '../request-auth';
 
@@ -23,7 +23,7 @@ learningRouter.get('/series/mine', async (context) => {
   const userId = context.get('userId');
   const error = requireUser(userId);
   if (error || !userId) return context.json(error!, 401);
-  const series = await createDatabase(context.env.DATABASE_URL).series.findMany({
+  const series = await getDatabase(context).series.findMany({
     where: { ownerId: userId },
     orderBy: { updatedAt: 'desc' },
     include: { _count: { select: { posts: true } } }
@@ -38,7 +38,7 @@ learningRouter.post('/series', async (context) => {
   const parsed = seriesInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Provide a valid series title and description.' }, 400);
   const id = crypto.randomUUID();
-  const series = await createDatabase(context.env.DATABASE_URL).series.create({
+  const series = await getDatabase(context).series.create({
     data: {
       id,
       ownerId: userId,
@@ -56,7 +56,7 @@ learningRouter.put('/series/:id', async (context) => {
   if (error || !userId) return context.json(error!, 401);
   const parsed = seriesInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Provide a valid series title and description.' }, 400);
-  const result = await createDatabase(context.env.DATABASE_URL).series.updateMany({
+  const result = await getDatabase(context).series.updateMany({
     where: { id: context.req.param('id'), ownerId: userId },
     data: { title: parsed.data.title, description: parsed.data.description || null }
   });
@@ -68,7 +68,7 @@ learningRouter.delete('/series/:id', async (context) => {
   const userId = context.get('userId');
   const error = requireUser(userId);
   if (error || !userId) return context.json(error!, 401);
-  const result = await createDatabase(context.env.DATABASE_URL).series.deleteMany({
+  const result = await getDatabase(context).series.deleteMany({
     where: { id: context.req.param('id'), ownerId: userId }
   });
   if (!result.count) return context.json({ error: 'Series not found.' }, 404);
@@ -82,7 +82,7 @@ learningRouter.put('/stories/:postId/progress', async (context) => {
   const parsed = progressInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Progress must be between zero and one.' }, 400);
   const postId = context.req.param('postId');
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const post = await prisma.post.findFirst({ where: { id: postId, published: true }, select: { id: true } });
   if (!post) return context.json({ error: 'Story not found.' }, 404);
   const progress = await prisma.readingProgress.upsert({
@@ -105,7 +105,7 @@ learningRouter.get('/continue', async (context) => {
   const userId = context.get('userId');
   const error = requireUser(userId);
   if (error || !userId) return context.json(error!, 401);
-  const items = await createDatabase(context.env.DATABASE_URL).readingProgress.findMany({
+  const items = await getDatabase(context).readingProgress.findMany({
     where: { userId, progress: { gt: 0, lt: 0.95 }, post: { published: true } },
     orderBy: { updatedAt: 'desc' },
     take: 12,
@@ -131,7 +131,7 @@ learningRouter.get('/stories/:postId/notes', async (context) => {
   const userId = context.get('userId');
   const error = requireUser(userId);
   if (error || !userId) return context.json(error!, 401);
-  const notes = await createDatabase(context.env.DATABASE_URL).readerNote.findMany({
+  const notes = await getDatabase(context).readerNote.findMany({
     where: { userId, postId: context.req.param('postId') },
     orderBy: { createdAt: 'desc' }
   });
@@ -145,7 +145,7 @@ learningRouter.post('/stories/:postId/notes', async (context) => {
   const parsed = readerNoteInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Add a note of up to 2,000 characters.' }, 400);
   const postId = context.req.param('postId');
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const post = await prisma.post.findFirst({ where: { id: postId, published: true }, select: { id: true } });
   if (!post) return context.json({ error: 'Story not found.' }, 404);
   const note = await prisma.readerNote.create({ data: { userId, postId, ...parsed.data } });
@@ -156,7 +156,7 @@ learningRouter.delete('/notes/:id', async (context) => {
   const userId = context.get('userId');
   const error = requireUser(userId);
   if (error || !userId) return context.json(error!, 401);
-  const result = await createDatabase(context.env.DATABASE_URL).readerNote.deleteMany({
+  const result = await getDatabase(context).readerNote.deleteMany({
     where: { id: context.req.param('id'), userId }
   });
   if (!result.count) return context.json({ error: 'Note not found.' }, 404);
@@ -169,7 +169,7 @@ learningRouter.post('/quiz/:questionId/attempt', async (context) => {
   if (error || !userId) return context.json(error!, 401);
   const parsed = quizAttemptInput.safeParse(await context.req.json());
   if (!parsed.success) return context.json({ error: 'Choose a valid answer.' }, 400);
-  const prisma = createDatabase(context.env.DATABASE_URL);
+  const prisma = getDatabase(context);
   const question = await prisma.quizQuestion.findFirst({
     where: { id: context.req.param('questionId'), post: { published: true } }
   });

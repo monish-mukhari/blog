@@ -1,9 +1,18 @@
 name = "backend"
-compatibility_date = "2023-12-01"
+compatibility_date = "2026-10-13"
+compatibility_flags = ["nodejs_compat"]
 keep_vars = true
 
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 0 * * *"]
+
+[[durable_objects.bindings]]
+name = "DATABASE_COORDINATOR"
+class_name = "DatabaseCoordinator"
+
+[[migrations]]
+tag = "v1-database-coordinator"
+new_sqlite_classes = ["DatabaseCoordinator"]
 
 # DATABASE_URL and JWT_SECRET are encrypted Worker secrets.
 # Configure them with `npx wrangler secret put <NAME>`; never commit them here.

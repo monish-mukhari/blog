@@ -1,5 +1,6 @@
 export interface Bindings {
   DATABASE_URL: string;
+  DATABASE_COORDINATOR: DurableObjectNamespace;
   JWT_SECRET: string;
   FRONTEND_URL?: string;
   ERROR_MONITOR_URL?: string;

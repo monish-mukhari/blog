@@ -1,6 +1,7 @@
-DATABASE_URL=prisma://YOUR_PRISMA_ACCELERATE_URL
-JWT_SECRET=replace-with-a-long-random-secret
-FRONTEND_URL=http://localhost:5173
+# Runtime connections use Neon's pooler, not the retired prisma:// service.
+DATABASE_URL="postgresql://USER:PASSWORD@ep-YOUR-ENDPOINT-pooler.REGION.aws.neon.tech/DATABASE?sslmode=require"
+JWT_SECRET="replace-with-a-development-secret"
+FRONTEND_URL="http://localhost:5173"
 # Optional HTTPS endpoint for production error events.
 ERROR_MONITOR_URL=
 ERROR_MONITOR_TOKEN=

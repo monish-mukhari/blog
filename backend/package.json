@@ -1,20 +1,32 @@
 {
   "scripts": {
     "dev": "wrangler dev src/index.ts",
-    "deploy": "prisma generate --no-engine && wrangler deploy --minify src/index.ts",
+    "deploy": "prisma generate && wrangler deploy --minify src/index.ts",
     "typecheck": "tsc --noEmit",
-    "test": "tsx --test src/*.test.ts"
+    "test": "tsx --test src/*.test.ts",
+    "generate": "prisma generate"
   },
   "dependencies": {
     "@monish21/medium-common": "file:../common",
-    "@prisma/client": "^5.15.0",
-    "@prisma/extension-accelerate": "^1.1.0",
-    "hono": "^4.13.13",
-    "prisma": "^5.15.0"
+    "@neondatabase/serverless": "1.0.2",
+    "@prisma/adapter-neon": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "hono": "4.13.16"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20240529.0",
+    "prisma": "7.10.1",
     "tsx": "^4.23.15",
-    "wrangler": "^4.149.0"
+    "typescript": "5.9.3",
+    "wrangler": "4.169.1"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "overrides": {
+    "@prisma/config": {
+      "effect": "3.22.1"
+    }
   }
 }

@@ -1,5 +1,4 @@
-import { PrismaClient } from '@prisma/client/edge';
-import { withAccelerate } from '@prisma/extension-accelerate';
+import { getDatabase } from '../db';
 import { Hono } from 'hono';
 import { sign } from 'hono/jwt';
 import { signinInput, signupInput } from '@monish21/medium-common';
@@ -10,7 +9,7 @@ const createToken = (id: string, secret: string) =>
   sign({ id, exp: Math.floor(Date.now() / 1000) + 60 * 60 * 24 * 7 }, secret, 'HS256');
 
 userRouter.post('/signup', async (context) => {
-  const prisma = new PrismaClient({ datasourceUrl: context.env.DATABASE_URL }).$extends(withAccelerate());
+  const prisma = getDatabase(context);
   const body = await context.req.json();
   const parsed = signupInput.safeParse(body);
   if (!parsed.success)
@@ -43,12 +42,12 @@ userRouter.post('/signup', async (context) => {
         ? { name: error.name, message: error.message, stack: error.stack }
         : { message: String(error) };
     console.error('signup_failed', { stage, ...details });
-    return context.json({ error: 'We could not create your account. Please try again.' }, 500);
+    throw error;
   }
 });
 
 userRouter.post('/signin', async (context) => {
-  const prisma = new PrismaClient({ datasourceUrl: context.env.DATABASE_URL }).$extends(withAccelerate());
+  const prisma = getDatabase(context);
   const body = await context.req.json();
   const parsed = signinInput.safeParse(body);
   if (!parsed.success) return context.json({ error: 'Enter a valid email and password.' }, 400);

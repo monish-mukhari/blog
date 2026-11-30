@@ -13,6 +13,7 @@ dist/
 
 # deps
 node_modules/
+src/generated/
 .wrangler/
 .wrangler-config/
 .wrangler-dry-run/
