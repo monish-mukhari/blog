@@ -258,63 +258,82 @@ export const StoryQuiz = ({ questions = [] }: { questions?: NonNullable<Blog['qu
   );
 };
 
-export const StoryConnections = ({ blog }: { blog: Blog }) => (
-  <section className="container-main max-w-5xl pb-16">
-    {Boolean(blog.seriesStories?.length) && (
-      <div className="rounded-2xl border border-[var(--line)] p-6">
-        <p className="text-xs font-bold uppercase tracking-[.14em] text-[#2563eb]">Learning series</p>
-        <h2 className="mt-2 font-display text-3xl font-semibold">{blog.series?.title}</h2>
-        <ol className="mt-4 grid gap-2">
-          {blog.seriesStories?.map((story, index) => (
-            <li key={story.id}>
-              <Link
-                className={`block rounded-lg px-4 py-3 text-sm ${story.id === blog.id ? 'bg-[#eff6ff] font-bold text-[#1d4ed8]' : 'bg-[var(--surface)]'}`}
-                to={`/story/${story.slug}`}
-              >
-                {index + 1}. {story.title}
-              </Link>
-            </li>
-          ))}
-        </ol>
-      </div>
-    )}
-    {Boolean(blog.relatedStories?.length) && (
-      <div className="mt-10">
-        <h2 className="font-display text-3xl font-semibold">Continue learning</h2>
-        <div className="mt-4 grid gap-4 md:grid-cols-3">
-          {blog.relatedStories?.map((story) => (
-            <Link
-              key={story.id}
-              to={`/story/${story.slug}`}
-              className="rounded-xl border border-[var(--line)] bg-white p-5"
-            >
-              <h3 className="font-display text-xl font-semibold">{story.title}</h3>
-              {story.excerpt && (
-                <p className="mt-2 line-clamp-3 text-sm text-[var(--muted)]">{story.excerpt}</p>
-              )}
+export const StoryConnections = ({ blog }: { blog: Blog }) => {
+  const lessons = blog.seriesStories || [];
+  const current = lessons.findIndex((p) => p.id === blog.id);
+  const previous = lessons[current - 1];
+  const next = current >= 0 ? lessons[current + 1] : undefined;
+  return (
+    <section className="container-main max-w-5xl pb-16">
+      {Boolean(blog.seriesStories?.length) && (
+        <div className="rounded-2xl border border-[var(--line)] p-6">
+          <p className="text-xs font-bold uppercase tracking-[.14em] text-[#2563eb]">Learning series</p>
+          <h2 className="mt-2 font-display text-3xl font-semibold">
+            <Link className="hover:underline" to={'/series/' + blog.series?.slug}>
+              {blog.series?.title}
             </Link>
-          ))}
+          </h2>
+          <ol className="mt-4 grid gap-2">
+            {blog.seriesStories?.map((story, index) => (
+              <li key={story.id}>
+                <Link
+                  className={`block rounded-lg px-4 py-3 text-sm ${story.id === blog.id ? 'bg-[#eff6ff] font-bold text-[#1d4ed8]' : 'bg-[var(--surface)]'}`}
+                  to={`/story/${story.slug}`}
+                >
+                  {index + 1}. {story.title}
+                </Link>
+              </li>
+            ))}
+          </ol>
+          <nav
+            aria-label="Lesson navigation"
+            className="mt-5 flex flex-wrap justify-between gap-3 text-sm font-semibold text-blue-600"
+          >
+            {previous && (
+              <Link to={'/story/' + previous.slug}>Previous lesson &middot; {previous.title}</Link>
+            )}
+            {next && <Link to={'/story/' + next.slug}>Next lesson &middot; {next.title}</Link>}
+          </nav>
         </div>
-      </div>
-    )}
-    {Boolean(blog.references?.length) && (
-      <div className="mt-10">
-        <h2 className="font-display text-3xl font-semibold">References</h2>
-        <ul className="mt-3 list-disc space-y-2 pl-5 text-sm">
-          {blog.references?.map((reference) => (
-            <li key={reference}>
-              <a
-                className="break-all text-[#2563eb] underline"
-                href={reference}
-                target="_blank"
-                rel="noreferrer"
+      )}
+      {Boolean(blog.relatedStories?.length) && (
+        <div className="mt-10">
+          <h2 className="font-display text-3xl font-semibold">Continue learning</h2>
+          <div className="mt-4 grid gap-4 md:grid-cols-3">
+            {blog.relatedStories?.map((story) => (
+              <Link
+                key={story.id}
+                to={`/story/${story.slug}`}
+                className="rounded-xl border border-[var(--line)] bg-white p-5"
               >
-                {reference}
-              </a>
-            </li>
-          ))}
-        </ul>
-      </div>
-    )}
-  </section>
-);
+                <h3 className="font-display text-xl font-semibold">{story.title}</h3>
+                {story.excerpt && (
+                  <p className="mt-2 line-clamp-3 text-sm text-[var(--muted)]">{story.excerpt}</p>
+                )}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+      {Boolean(blog.references?.length) && (
+        <div className="mt-10">
+          <h2 className="font-display text-3xl font-semibold">References</h2>
+          <ul className="mt-3 list-disc space-y-2 pl-5 text-sm">
+            {blog.references?.map((reference) => (
+              <li key={reference}>
+                <a
+                  className="break-all text-[#2563eb] underline"
+                  href={reference}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  {reference}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </section>
+  );
+};

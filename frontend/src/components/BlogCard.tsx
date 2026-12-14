@@ -182,7 +182,8 @@ const AuthorLine = ({ blog }: { blog: Blog }) => (
     <div className="min-w-0 text-xs">
       <p className="truncate font-semibold">{blog.author.name || 'Anonymous'}</p>
       <p className="text-[var(--muted)]">
-        {formatDate(blog.createdAt)} · {blog.readingTime || readTime(blog.content)} min read
+        {formatDate(blog.publishedAt || blog.createdAt)} · {blog.readingTime || readTime(blog.content)} min
+        read
       </p>
     </div>
   </div>

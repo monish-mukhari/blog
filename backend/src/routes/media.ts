@@ -1,6 +1,6 @@
 import { mediaUploadInput } from '@monish21/medium-common';
 import { Hono } from 'hono';
-import { verify } from 'hono/jwt';
+import { readUserId } from '../request-auth';
 import { getDatabase, type Database } from '../db';
 
 type Env = {
@@ -14,17 +14,10 @@ const maximumBytes = 3 * 1024 * 1024;
 export const mediaRouter = new Hono<Env>();
 
 mediaRouter.use('/*', async (context, next) => {
-  context.set('userId', undefined);
-  const header = context.req.header('Authorization') || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (token) {
-    try {
-      const payload = await verify(token, context.env.JWT_SECRET, 'HS256');
-      if (typeof payload.id === 'string') context.set('userId', payload.id);
-    } catch {
-      // The upload and delete handlers return the consistent authorization error.
-    }
-  }
+  context.set(
+    'userId',
+    await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET, context)
+  );
   await next();
 });
 

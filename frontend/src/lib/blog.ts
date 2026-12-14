@@ -1,9 +1,8 @@
 import { Blog } from '../hooks';
-export const categories = ['For you', 'Design', 'Technology', 'Culture', 'Work', 'Life'];
+export const categories = ['All topics', 'Design', 'Technology', 'Culture', 'Work', 'Life'];
 export const stringHash = (value: string) =>
   value.split('').reduce((acc, char) => (acc << 5) - acc + char.charCodeAt(0), 0);
-export const blogCategory = (blog: Pick<Blog, 'title' | 'tags'>) =>
-  blog.tags?.[0] || categories[1 + (Math.abs(stringHash(blog.title)) % (categories.length - 1))];
+export const blogCategory = (blog: Pick<Blog, 'title' | 'tags'>) => blog.tags?.[0] || 'Uncategorized';
 export const readTime = (content = '') =>
   Math.max(1, Math.ceil(content.trim().split(/\s+/).filter(Boolean).length / 220));
 export const formatDate = (date?: string) =>

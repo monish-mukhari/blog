@@ -15,7 +15,7 @@ export const Blogs = () => {
   const followingView = params.get('view') === 'following';
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [category, setCategory] = useState('For you');
+  const category = params.get('topic') || 'All topics';
   const [sort, setSort] = useState<'newest' | 'oldest' | 'popular'>('newest');
   const [savedOverrides, setSavedOverrides] = useState<Record<string, boolean>>({});
 
@@ -36,7 +36,7 @@ export const Blogs = () => {
 
   const { loading, loadingMore, blogs, error, total, hasMore, reload, loadMore } = useBlogs({
     search: debouncedSearch,
-    topic: category === 'For you' ? '' : category,
+    topic: category === 'All topics' ? '' : category,
     saved: savedView,
     following: followingView,
     sort
@@ -97,11 +97,17 @@ export const Blogs = () => {
 
         <div className="mb-8 flex flex-col gap-4 border-b border-[var(--line)] pb-4 sm:flex-row sm:items-center sm:justify-between">
           <nav className="flex gap-2 overflow-x-auto" aria-label="Story categories">
-            {categories.map((item) => (
+            {[...new Set([...categories, category, ...blogs.flatMap((b) => b.tags || [])])].map((item) => (
               <button
                 key={item}
                 type="button"
-                onClick={() => setCategory(item)}
+                onClick={() =>
+                  setParams((prev) => {
+                    if (item === 'All topics') prev.delete('topic');
+                    else prev.set('topic', item);
+                    return prev;
+                  })
+                }
                 className={`whitespace-nowrap rounded-lg px-4 py-2 text-sm font-semibold transition ${
                   category === item
                     ? 'bg-[#2563eb] text-white'

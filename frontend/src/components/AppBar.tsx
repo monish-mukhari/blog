@@ -1,3 +1,4 @@
+import { signOutLocally } from '../lib/session';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { Icon } from './Icon';
@@ -15,7 +16,7 @@ export const AppBar = ({ search, onSearch }: AppBarProps) => {
   const signedIn = Boolean(localStorage.getItem('token'));
 
   const signOut = () => {
-    localStorage.removeItem('token');
+    if (!signOutLocally()) return;
     setMenuOpen(false);
     navigate('/blogs');
   };
@@ -23,7 +24,7 @@ export const AppBar = ({ search, onSearch }: AppBarProps) => {
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[var(--header)] backdrop-blur-xl">
       <div className="container-main flex h-[72px] items-center justify-between gap-5">
-        <Link to="/blogs" className="focus-ring flex items-center gap-2 rounded-lg" aria-label="Inkwell home">
+        <Link to="/" className="focus-ring flex items-center gap-2 rounded-lg" aria-label="Inkwell home">
           <span className="grid h-9 w-9 place-items-center rounded-lg bg-[#2563eb] text-xl font-bold text-white font-display">
             i.
           </span>
@@ -56,7 +57,7 @@ export const AppBar = ({ search, onSearch }: AppBarProps) => {
       </div>
 
       {menuOpen && (
-        <div className="absolute right-5 top-[64px] w-60 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2 shadow-xl animate-in">
+        <div className="absolute right-5 top-[64px] max-h-[80vh] overflow-y-auto w-60 rounded-xl border border-[var(--line)] bg-[var(--panel)] p-2 shadow-xl animate-in">
           {signedIn ? (
             <>
               <Link
@@ -90,7 +91,13 @@ export const AppBar = ({ search, onSearch }: AppBarProps) => {
                 to="/learning/continue"
                 className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm hover:bg-[var(--surface)]"
               >
-                Continue reading
+                My library
+              </Link>
+              <Link
+                className="block rounded-lg px-3 py-2.5 text-sm hover:bg-[var(--surface)]"
+                to="/analytics"
+              >
+                Story analytics
               </Link>
               <Link
                 to="/notifications"

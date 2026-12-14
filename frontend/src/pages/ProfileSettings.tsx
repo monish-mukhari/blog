@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { signOutLocally } from '../lib/session';
 import { FormEvent, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AppBar } from '../components/AppBar';
@@ -33,12 +34,14 @@ const normalizeProfile = (profile: Record<string, string | null | undefined> = {
 
 export const ProfileSettings = () => {
   const navigate = useNavigate();
+  const [moderator, setModerator] = useState(false);
   const [form, setForm] = useState(initial);
   const [status, setStatus] = useState('Loading your profile…');
   useEffect(() => {
     axios
       .get(`${BACKEND_URL}/api/v1/community/profile/me`, { headers: headers() })
       .then((response) => {
+        setModerator(!!response.data.moderator);
         setForm(normalizeProfile(response.data.profile));
         setStatus('');
       })
@@ -145,6 +148,26 @@ export const ProfileSettings = () => {
             </button>
           </div>
         </form>
+        {moderator && (
+          <a className="mt-6 block underline" href="/moderation">
+            Review open reports
+          </a>
+        )}
+        <button
+          className="mt-8 underline"
+          onClick={async () => {
+            if (!confirm('Sign out all sessions and remove unsynced drafts from this device?')) return;
+            try {
+              await axios.post(BACKEND_URL + '/api/v1/user/revoke', {}, { headers: headers() });
+              signOutLocally(true);
+              navigate('/signin');
+            } catch {
+              setStatus('Could not sign out other devices.');
+            }
+          }}
+        >
+          Sign out on all devices
+        </button>
       </main>
     </div>
   );

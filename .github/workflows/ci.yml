@@ -52,3 +52,5 @@ jobs:
           npm run lint
           npm run build
           node --experimental-strip-types --test tests/reading-progress.test.mjs
+          npx playwright install --with-deps chromium
+          npm run test:e2e

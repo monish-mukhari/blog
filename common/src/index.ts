@@ -6,7 +6,7 @@ const quizQuestion = z
     question: z.string().trim().min(5).max(300),
     options: z.array(z.string().trim().min(1).max(200)).min(2).max(6),
     correctIndex: z.number().int().min(0).max(5),
-    explanation: z.string().trim().max(500).optional()
+    explanation: z.string().trim().max(500).nullish()
   })
   .refine((question) => question.correctIndex < question.options.length, {
     message: 'The correct answer must reference an available option.',
@@ -59,6 +59,7 @@ export const updateBlogInput = z.object({
 });
 
 export const draftBlogInput = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
   id: z.string().uuid().optional(),
   title: z.string().max(160),
   content: z.string().max(50000),
@@ -71,6 +72,7 @@ export const draftBlogInput = z.object({
 });
 
 export const scheduleBlogInput = z.object({
+  expectedUpdatedAt: z.string().datetime().optional(),
   scheduledAt: z.string().datetime()
 });
 

@@ -4,10 +4,22 @@ This document is the durable source of truth for implementation progress, archit
 
 ## Snapshot
 
-- Last updated: 2026-10-11
-- Current stage: roadmap Phases 0–4 implemented and locally verified; production deployment verification pending
+- Last updated: 2026-12-14
+- Current stage: Phases 5 and 6 underway locally. Earlier roadmap Phases 0–4 implemented and locally verified; production deployment verification pending
 - Latest feature commit: `7e3a112 feat: add public discovery, drafts, story slugs, and SEO`
 - Working stack: React, Vite, TypeScript, Hono, Cloudflare Workers, Prisma, Neon PostgreSQL, and Vercel
+
+## Local release notes for 2026-12-14
+
+This release has not been deployed. The earlier deployment notes describe the previous baseline.
+
+1. Verify the target database and its backup. Run `npx prisma migrate deploy` from `backend` before deploying the new Worker. Migration `20261214000000_reliability` adds session versions, reset fields, quiz archives, revision snapshots and a publication index. Older revisions lack quiz snapshots and leave the current quiz unchanged when restored.
+2. Set `FRONTEND_URL` to the HTTPS site origin. Configure `RESET_WEBHOOK_URL` and secret `RESET_WEBHOOK_TOKEN` for a trusted email service accepting JSON fields `email` and `link` via POST with bearer authentication. Deliver the link privately without logging it. It expires after 15 minutes and works once. Without these settings, recovery requests return 503. Check delivery and failed-delivery logs before rollout.
+3. Set `MODERATOR_IDS` to comma-separated user IDs. Empty configuration disables moderator access. Open the report queue at `/moderation` from profile settings.
+4. Deploy the Worker and frontend together after the schema update. Verify concurrent draft edits, scheduled publication, revision restore, a real reset email, session revocation and comment moderation on staging. Existing signed tokens remain valid until expiry or revocation. Back up any unsynced legacy browser draft first. The editor ignores the old unscoped key because its owner cannot be determined.
+5. Exercise `/learning/continue`, `/series/:slug` and `/analytics`. Library queries return up to 100 recent items per source. Analytics cover the latest 100 published stories and count signed-in readers with progress. Completion starts at 95%. Recommendations match the current unfinished story's tags against popular stories.
+
+Local verification includes backend tests, reading progress tests, formatting, lint, type checks, a production build and Playwright with mocked API responses. Run `npm run test:e2e` from `frontend` with Edge on Windows or Playwright Chromium on Linux. The full SQL migration chain and out-of-order progress updates were exercised on disposable PGlite.
 
 ## Delivery status
 
@@ -31,8 +43,8 @@ This document is the durable source of truth for implementation progress, archit
 | Phase 2 — Complete publishing workflow        | Complete        | Structured Markdown, previews, cross-device drafts, safe published edits, unpublishing, deletion, duplication, scheduling, revisions, processed media, captions, alt text, and unload protection are implemented.                                                                                                |
 | Phase 3 — Learning-focused reading            | Complete        | Generated tables of contents, reading progress, resumption, learning metadata, ordered series, recommendations, private notes/highlights, references, and knowledge checks are implemented.                                                                                                                        |
 | Phase 4 — Profiles and healthy community      | Complete        | Editable profiles, author archives, a following feed, threaded discussions, mentions, author moderation, notifications, configurable digest delivery, reporting, muting, and blocking are implemented.                                                                                                            |
-| Phase 5 — Trust, security, and administration | Not started     | PBKDF2 password hashing and protected routes exist, but verification, reset, safer sessions, revocation, rate limits, roles, moderation, legal flows, deletion, and export remain.                                                                                                                                |
-| Phase 6 — Scale, quality, and growth          | Early partial   | Database indexes and Prisma Accelerate exist. Accessibility automation, end-to-end tests, analytics, backups, subscriptions, import/export, and multilingual support remain.                                                                                                                                      |
+| Phase 5 — Trust, security, and administration | In progress | Password recovery, all-session revocation and a moderator queue implemented locally. |
+| Phase 6 — Scale, quality, and growth          | In progress | Playwright journeys, story analytics, Markdown import/export and route splitting implemented locally. |
 
 ### Detailed phase checklist
 
@@ -115,39 +127,39 @@ Legend: ✅ complete · 🟡 partially complete · ⬜ not started
 
 #### Phase 5 — Trust, security, and administration
 
-- ⬜ Email verification and password reset
+- 🟡 Password recovery needs an email webhook. Account verification remains open.
 - 🟡 Passwords use PBKDF2 hashing, but authentication still uses a seven-day token stored in `localStorage`.
-- ⬜ Safer cookie-based session handling, session revocation, and device/session management
+- 🟡 All-session revocation implemented. Cookie sessions and device management remain open.
 - ⬜ Login and publishing rate limits and bot protection
 - 🟡 Basic password length validation exists; a complete password policy does not.
-- ⬜ Roles, moderation queue, editorial review, featured-story selection, and audit logs
+- 🟡 Moderators can review reports, dismiss them and hide comments. Editorial review and audit logs remain open.
 - ⬜ Complete Terms, Privacy, account deletion, and data export flows
 
-**Success criterion:** not met. Basic authentication exists, but the planned trust and administration system has not started.
+Phase 5 remains open pending verification, stronger session handling and moderation controls.
 
 #### Phase 6 — Scale, quality, and growth
 
 - 🟡 Database indexes and Prisma Accelerate exist; broader caching, image delivery, and query monitoring do not.
 - ⬜ Automated component accessibility tests
-- ⬜ End-to-end user-journey tests
-- ⬜ Privacy-conscious product metrics
+- 🟡 Playwright journeys use mocked API responses. Live integration coverage remains open.
+- 🟡 Authors can see aggregate signed-in readers, completions, claps and bookmarks.
 - ⬜ Backup verification and restoration drills
 - ✅ RSS publishing exists.
 - ⬜ Newsletter subscriptions
-- ⬜ Content import/export
+- 🟡 Markdown title and body import/export. Full archive export remains open.
 - ⬜ Multilingual support
 
-**Success criterion:** not met. A few data-access foundations exist, but scale and growth work has not begun as a complete phase.
+Phase 6 remains open pending accessibility, recovery drills and full integration coverage.
 
 ### Exact next starting point
 
 Phases 0–4 are complete in the codebase and passed local integration smoke testing. The next work is a **deployment closure**, followed by roadmap Phase 5:
 
-1. Deploy the updated Worker, including its cron trigger and monitoring variables.
+1. Apply the database migration before deploying the Worker. Follow the release notes below.
 2. Deploy the Vercel frontend and verify canonical story refreshes and the share-preview rewrite.
 3. Complete and record the production smoke-test checklist.
 4. Submit the production sitemap in Google Search Console and monitor indexing.
-5. Begin Phase 5 with email verification, password reset, and safer revocable cookie-based sessions.
+5. Verify password recovery delivery and add account verification and cookie sessions.
 
 ## Implemented capabilities
 
@@ -288,7 +300,7 @@ The equivalent local integration runs passed on 2026-10-11. Phase 0–2 checks c
 
 1. Deploy the Worker and frontend, then complete and record the production smoke tests.
 2. Submit the sitemap to Google Search Console and monitor indexing.
-3. Start Phase 5 with email verification and password-reset flows.
+3. Verify password recovery delivery and add account verification and cookie sessions.
 4. Replace browser-stored bearer tokens with safer revocable cookie sessions.
 5. Add rate limits, bot protection, roles, editorial moderation, audit logs, and legal/data-rights flows.
 6. Add automated accessibility and browser end-to-end coverage alongside Phase 5.

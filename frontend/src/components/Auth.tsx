@@ -82,6 +82,11 @@ export const Auth = ({ type }: { type: 'signup' | 'signin' }) => {
             {!loading && <Icon name="arrow" size={18} />}
           </button>
         </form>
+        {type === 'signin' && (
+          <Link className="mt-4 block text-center text-sm underline" to="/recover">
+            Forgot your password?
+          </Link>
+        )}
         <p className="mt-7 text-center text-sm text-[var(--muted)]">
           {type === 'signup' ? 'Already have an account?' : 'New to Inkwell?'}{' '}
           <Link

@@ -12,7 +12,10 @@ type Env = {
 export const learningRouter = new Hono<Env>();
 
 learningRouter.use('/*', async (context, next) => {
-  context.set('userId', await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET));
+  context.set(
+    'userId',
+    await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET, context)
+  );
   await next();
 });
 
@@ -85,19 +88,13 @@ learningRouter.put('/stories/:postId/progress', async (context) => {
   const prisma = getDatabase(context);
   const post = await prisma.post.findFirst({ where: { id: postId, published: true }, select: { id: true } });
   if (!post) return context.json({ error: 'Story not found.' }, 404);
-  const progress = await prisma.readingProgress.upsert({
-    where: { userId_postId: { userId, postId } },
-    create: {
-      userId,
-      postId,
-      progress: parsed.data.progress,
-      completedAt: parsed.data.progress >= 0.95 ? new Date() : null
-    },
-    update: {
-      progress: parsed.data.progress,
-      completedAt: parsed.data.progress >= 0.95 ? new Date() : null
-    }
-  });
+  const value = parsed.data.progress;
+  await prisma.$executeRaw`INSERT INTO "ReadingProgress" ("userId","postId","progress","updatedAt","completedAt")
+ VALUES (${userId},${postId},${value},NOW(),CASE WHEN ${value} >= 0.95 THEN NOW() END)
+ ON CONFLICT ("userId","postId") DO UPDATE SET "progress"=EXCLUDED."progress","updatedAt"=NOW(),
+ "completedAt"=COALESCE("ReadingProgress"."completedAt",EXCLUDED."completedAt")
+ WHERE "ReadingProgress"."progress"<EXCLUDED."progress"`;
+  const progress = await prisma.readingProgress.findUnique({ where: { userId_postId: { userId, postId } } });
   return context.json({ progress });
 });
 
@@ -117,6 +114,7 @@ learningRouter.get('/continue', async (context) => {
           id: true,
           slug: true,
           title: true,
+          tags: true,
           excerpt: true,
           coverImageUrl: true,
           author: { select: { id: true, name: true, username: true } }
@@ -171,7 +169,7 @@ learningRouter.post('/quiz/:questionId/attempt', async (context) => {
   if (!parsed.success) return context.json({ error: 'Choose a valid answer.' }, 400);
   const prisma = getDatabase(context);
   const question = await prisma.quizQuestion.findFirst({
-    where: { id: context.req.param('questionId'), post: { published: true } }
+    where: { id: context.req.param('questionId'), archived: false, post: { published: true } }
   });
   if (!question || parsed.data.answer >= question.options.length)
     return context.json({ error: 'Question not found.' }, 404);
@@ -180,4 +178,92 @@ learningRouter.post('/quiz/:questionId/attempt', async (context) => {
     data: { userId, questionId: question.id, answer: parsed.data.answer, correct }
   });
   return context.json({ correct, correctIndex: question.correctIndex, explanation: question.explanation });
+});
+
+const storyFields = {
+  id: true,
+  title: true,
+  slug: true,
+  series: { select: { title: true, slug: true } }
+} as const;
+learningRouter.get('/library', async (c) => {
+  const userId = c.get('userId');
+  if (!userId) return c.json(requireUser(userId), 401);
+  const db = getDatabase(c);
+  const where = { userId, post: { published: true } };
+  const [history, notes, saved] = await Promise.all([
+    db.readingProgress.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+      select: { progress: true, post: { select: storyFields } }
+    }),
+    db.readerNote.findMany({
+      where,
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+      select: { id: true, note: true, quote: true, post: { select: storyFields } }
+    }),
+    db.bookmark.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+      select: { post: { select: storyFields } }
+    })
+  ]);
+  return c.json({ history, notes, saved });
+});
+learningRouter.get('/paths/:slug', async (c) => {
+  const userId = c.get('userId');
+  const series = await getDatabase(c).series.findFirst({
+    where: { slug: c.req.param('slug'), posts: { some: { published: true } } },
+    select: {
+      title: true,
+      description: true,
+      posts: {
+        where: { published: true },
+        orderBy: [{ seriesOrder: 'asc' }, { publishedAt: 'asc' }, { id: 'asc' }],
+        select: {
+          ...storyFields,
+          readingProgress: userId ? { where: { userId }, select: { progress: true } } : false
+        }
+      }
+    }
+  });
+  if (!series) return c.json({ error: 'Series unavailable.' }, 404);
+  return c.json({
+    ...series,
+    posts: series.posts.map(({ readingProgress, ...p }) => ({
+      ...p,
+      progress: readingProgress?.[0]?.progress || 0
+    }))
+  });
+});
+learningRouter.get('/analytics', async (c) => {
+  const authorId = c.get('userId');
+  if (!authorId) return c.json(requireUser(authorId), 401);
+  const db = getDatabase(c);
+  const posts = await db.post.findMany({
+    where: { authorId, published: true },
+    take: 100,
+    orderBy: { publishedAt: 'desc' },
+    select: {
+      ...storyFields,
+      _count: {
+        select: { bookmarks: true, claps: true, readingProgress: { where: { userId: { not: authorId } } } }
+      }
+    }
+  });
+  const completed = await db.readingProgress.groupBy({
+    by: ['postId'],
+    where: { postId: { in: posts.map((p) => p.id) }, userId: { not: authorId }, completedAt: { not: null } },
+    _count: true
+  });
+  return c.json({
+    items: posts.map(({ _count, ...post }) => ({
+      ...post,
+      ..._count,
+      completed: completed.find((x) => x.postId === post.id)?._count || 0
+    }))
+  });
 });

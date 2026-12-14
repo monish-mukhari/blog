@@ -19,6 +19,9 @@ model User {
   username         String?           @unique
   name             String?
   password         String
+  sessionVersion   Int @default(0)
+  resetHash        String? @unique
+  resetExpires     DateTime?
   headline         String?
   bio              String?
   avatarUrl        String?
@@ -89,6 +92,7 @@ model Post {
   reports          ContentReport[]
 
   @@index([published, createdAt])
+  @@index([published, publishedAt, id])
   @@index([published, scheduledAt])
   @@index([authorId, updatedAt])
   @@index([seriesId, seriesOrder])
@@ -145,6 +149,7 @@ model QuizQuestion {
   correctIndex Int
   explanation  String?
   position     Int
+  archived Boolean @default(false)
   attempts     QuizAttempt[]
 
   @@index([postId, position])
@@ -241,6 +246,7 @@ model ContentReport {
 }
 
 model PostRevision {
+  quiz Json?
   id               String    @id @default(uuid())
   post             Post      @relation(fields: [postId], references: [id], onDelete: Cascade)
   postId           String

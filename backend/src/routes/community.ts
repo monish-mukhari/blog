@@ -4,14 +4,17 @@ import { getDatabase } from '../db';
 import { readUserId } from '../request-auth';
 
 type Env = {
-  Bindings: { DATABASE_URL: string; JWT_SECRET: string };
+  Bindings: { DATABASE_URL: string; JWT_SECRET: string; MODERATOR_IDS?: string };
   Variables: { userId: string | undefined };
 };
 
 export const communityRouter = new Hono<Env>();
 
 communityRouter.use('/*', async (context, next) => {
-  context.set('userId', await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET));
+  context.set(
+    'userId',
+    await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET, context)
+  );
   await next();
 });
 
@@ -47,7 +50,13 @@ communityRouter.get('/profile/me', async (context) => {
       digestFrequency: true
     }
   });
-  return context.json({ profile });
+  return context.json({
+    profile,
+    moderator:
+      context.env.MODERATOR_IDS?.split(',')
+        .map((x) => x.trim())
+        .includes(userId) || false
+  });
 });
 
 communityRouter.put('/profile/me', async (context) => {
@@ -365,4 +374,49 @@ communityRouter.post('/reports', async (context) => {
     select: { id: true, status: true }
   });
   return context.json({ report }, 201);
+});
+
+communityRouter.use('/moderation/*', async (c, next) => {
+  const id = c.get('userId');
+  if (
+    !id ||
+    !c.env.MODERATOR_IDS?.split(',')
+      .map((x) => x.trim())
+      .includes(id)
+  )
+    return c.json({ error: 'Moderator access required.' }, 403);
+  await next();
+});
+communityRouter.get('/moderation/reports', async (c) => {
+  const reports = await getDatabase(c).contentReport.findMany({
+    where: { status: 'open' },
+    orderBy: { createdAt: 'asc' },
+    take: 50,
+    select: {
+      id: true,
+      reason: true,
+      details: true,
+      reportedUserId: true,
+      post: { select: { title: true, slug: true } },
+      comment: { select: { body: true } }
+    }
+  });
+  return c.json({ reports });
+});
+communityRouter.post('/moderation/reports/:id', async (c) => {
+  const { action } = await c.req.json();
+  if (!['dismiss', 'hide'].includes(action)) return c.json({ error: 'Unknown action.' }, 400);
+  return getDatabase(c).$transaction(async (tx) => {
+    const report = await tx.contentReport.findFirst({ where: { id: c.req.param('id'), status: 'open' } });
+    if (!report) return c.json({ error: 'Report already closed.' }, 404);
+    if (action === 'hide') {
+      if (!report.commentId) return c.json({ error: 'Choose a reported comment.' }, 400);
+      await tx.comment.update({ where: { id: report.commentId }, data: { status: 'hidden' } });
+    }
+    await tx.contentReport.update({
+      where: { id: report.id, status: 'open' },
+      data: { status: action === 'hide' ? 'resolved' : 'dismissed' }
+    });
+    return c.json({ ok: true });
+  });
 });

@@ -52,7 +52,18 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
   ]);
 
   useEffect(() => {
-    if (!localStorage.getItem('token')) return;
+    const token = localStorage.getItem('token');
+    const key = 'inkwell:progress:' + blog.id;
+    let pending = 0;
+    const flush = () => {
+      if (!token || pending <= lastSavedProgress.current) return;
+      void fetch(`${BACKEND_URL}/api/v1/learning/stories/${blog.id}/progress`, {
+        method: 'PUT',
+        keepalive: true,
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ progress: pending })
+      }).catch(() => {});
+    };
     let timer = 0;
     let saving = false;
     let disposed = false;
@@ -60,10 +71,19 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
     const updateProgress = () => {
       const article = document.getElementById('story-content');
       if (!article) return;
-      const start = article.offsetTop;
+      const start = article.getBoundingClientRect().top + window.scrollY;
       const distance = Math.max(1, article.offsetHeight - window.innerHeight * 0.5);
-      const next = Math.max(0, Math.min(1, (window.scrollY - start + window.innerHeight * 0.35) / distance));
+      const next = Math.max(0, Math.min(1, (window.scrollY - start) / distance));
       setProgress(next);
+      if (!token) {
+        try {
+          if (next > Number(localStorage.getItem(key))) localStorage.setItem(key, String(next));
+        } catch {
+          /* storage disabled */
+        }
+        return;
+      }
+      pending = Math.max(next, pending);
       window.clearTimeout(timer);
       if (saving || !shouldSaveReadingProgress(lastSavedProgress.current, next)) return;
       timer = window.setTimeout(() => {
@@ -73,7 +93,7 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
           .put(
             `${BACKEND_URL}/api/v1/learning/stories/${blog.id}/progress`,
             { progress: next },
-            { headers: auth() }
+            { headers: { Authorization: 'Bearer ' + token } }
           )
           .then(() => {
             saved = true;
@@ -88,23 +108,35 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
           });
       }, 1500);
     };
+    window.addEventListener('pagehide', flush);
     window.addEventListener('scroll', updateProgress, { passive: true });
     updateProgress();
     return () => {
       disposed = true;
+      window.removeEventListener('pagehide', flush);
+      flush();
       window.removeEventListener('scroll', updateProgress);
       window.clearTimeout(timer);
     };
   }, [blog.id, blog.readingProgress]);
 
   useEffect(() => {
-    const saved = blog.readingProgress || 0;
+    let saved = blog.readingProgress || 0;
+    if (!localStorage.getItem('token'))
+      try {
+        saved = Number(localStorage.getItem('inkwell:progress:' + blog.id));
+      } catch {
+        return;
+      }
     if (saved < 0.05 || saved >= 0.95) return;
     const timer = window.setTimeout(() => {
       const article = document.getElementById('story-content');
       if (!article) return;
       const distance = Math.max(0, article.offsetHeight - window.innerHeight * 0.5);
-      window.scrollTo({ top: article.offsetTop + distance * saved, behavior: 'smooth' });
+      window.scrollTo({
+        top: article.getBoundingClientRect().top + window.scrollY + distance * saved,
+        behavior: 'smooth'
+      });
     }, 350);
     return () => window.clearTimeout(timer);
   }, [blog.id, blog.readingProgress]);
@@ -233,7 +265,7 @@ export const FullBlog = ({ blog }: { blog: Blog }) => {
                 {blog.author.name || 'Anonymous'}
               </Link>
               <p className="text-[var(--muted)]">
-                {formatDate(blog.createdAt)} · {readTime(blog.content)} min read
+                {formatDate(blog.publishedAt || blog.createdAt)} · {readTime(blog.content)} min read
               </p>
             </div>
           </div>

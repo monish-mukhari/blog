@@ -1,6 +1,6 @@
 import { Prisma } from '../generated/prisma/client';
 import { Hono } from 'hono';
-import { verify } from 'hono/jwt';
+import { readUserId } from '../request-auth';
 import { createBlogInput, draftBlogInput, scheduleBlogInput, updateBlogInput } from '@monish21/medium-common';
 import {
   calculateReadingTime,
@@ -9,7 +9,7 @@ import {
   parseStoryListOptions
 } from '../blog-utils';
 import { getDatabase } from '../db';
-import { publishDraft, saveRevision } from '../publishing';
+import { publishDraft, saveRevision, replaceQuiz, type Question, canPublish } from '../publishing';
 import { schedulePublication } from '../coordinator';
 import type { Bindings } from '../env';
 
@@ -41,27 +41,6 @@ const learningData = (data: {
   seriesOrder: data.seriesOrder || null
 });
 
-const replaceQuiz = async (
-  prisma: ReturnType<typeof db>,
-  postId: string,
-  questions:
-    { question: string; options: string[]; correctIndex: number; explanation?: string | null }[] | undefined
-) => {
-  if (!questions) return;
-  await prisma.quizQuestion.deleteMany({ where: { postId } });
-  if (questions.length)
-    await prisma.quizQuestion.createMany({
-      data: questions.map((question, position) => ({
-        postId,
-        question: question.question,
-        options: question.options,
-        correctIndex: question.correctIndex,
-        explanation: question.explanation || null,
-        position
-      }))
-    });
-};
-
 const ownsSeries = async (prisma: ReturnType<typeof db>, userId: string, seriesId?: string | null) => {
   if (!seriesId) return true;
   return Boolean(
@@ -72,17 +51,10 @@ const ownsSeries = async (prisma: ReturnType<typeof db>, userId: string, seriesI
 // Published stories are public. A valid token enriches responses with the reader's
 // bookmark, appreciation, and follow state; invalid or missing tokens remain anonymous.
 blogRouter.use('/*', async (context, next) => {
-  context.set('userId', undefined);
-  const header = context.req.header('Authorization') || '';
-  const token = header.startsWith('Bearer ') ? header.slice(7) : '';
-  if (token) {
-    try {
-      const payload = await verify(token, context.env.JWT_SECRET, 'HS256');
-      if (typeof payload.id === 'string') context.set('userId', payload.id);
-    } catch {
-      // Reading remains public. Mutation handlers below still require a valid user.
-    }
-  }
+  context.set(
+    'userId',
+    await readUserId(context.req.header('Authorization'), context.env.JWT_SECRET, context)
+  );
   await next();
 });
 
@@ -104,26 +76,31 @@ blogRouter.post('/', async (context) => {
   if (!(await ownsSeries(prisma, userId, parsed.data.seriesId)))
     return context.json({ error: 'Choose one of your own learning series.' }, 400);
 
-  const id = crypto.randomUUID();
-  const blog = await prisma.post.create({
-    data: {
-      id,
-      slug: createStorySlug(parsed.data.title, id),
-      title: parsed.data.title,
-      content: parsed.data.content,
-      contentFormat: parsed.data.contentFormat,
-      excerpt: parsed.data.excerpt || null,
-      tags: parsed.data.tags || [],
-      coverImageUrl: parsed.data.coverImageUrl || null,
-      coverImageAlt: parsed.data.coverImageAlt || null,
-      ...learningData(parsed.data),
-      published: true,
-      publishedAt: new Date(),
-      authorId: userId
-    }
-  });
-  await replaceQuiz(prisma, blog.id, parsed.data.quizQuestions);
-  return context.json({ id: blog.id, slug: blog.slug }, 201);
+  return prisma.$transaction(
+    async (prisma) => {
+      const id = crypto.randomUUID();
+      const blog = await prisma.post.create({
+        data: {
+          id,
+          slug: createStorySlug(parsed.data.title, id),
+          title: parsed.data.title,
+          content: parsed.data.content,
+          contentFormat: parsed.data.contentFormat,
+          excerpt: parsed.data.excerpt || null,
+          tags: parsed.data.tags || [],
+          coverImageUrl: parsed.data.coverImageUrl || null,
+          coverImageAlt: parsed.data.coverImageAlt || null,
+          ...learningData(parsed.data),
+          published: true,
+          publishedAt: new Date(),
+          authorId: userId
+        }
+      });
+      await replaceQuiz(prisma, blog.id, parsed.data.quizQuestions);
+      return context.json({ id: blog.id, slug: blog.slug }, 201);
+    },
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
 blogRouter.put('/', async (context) => {
@@ -137,28 +114,33 @@ blogRouter.put('/', async (context) => {
   if (!(await ownsSeries(prisma, userId, parsed.data.seriesId)))
     return context.json({ error: 'Choose one of your own learning series.' }, 400);
 
-  const existing = await prisma.post.findFirst({
-    where: { id: parsed.data.id, authorId: userId }
-  });
-  if (!existing)
-    return context.json({ error: 'Story not found or you do not have permission to edit it.' }, 404);
-  if (existing.published) await saveRevision(prisma, existing);
+  return prisma.$transaction(
+    async (prisma) => {
+      const existing = await prisma.post.findFirst({
+        where: { id: parsed.data.id, authorId: userId }
+      });
+      if (!existing)
+        return context.json({ error: 'Story not found or you do not have permission to edit it.' }, 404);
+      if (existing.published) await saveRevision(prisma, existing);
 
-  await prisma.post.update({
-    where: { id: existing.id },
-    data: {
-      title: parsed.data.title,
-      content: parsed.data.content,
-      contentFormat: parsed.data.contentFormat,
-      excerpt: parsed.data.excerpt,
-      tags: parsed.data.tags,
-      coverImageUrl: parsed.data.coverImageUrl || null,
-      coverImageAlt: parsed.data.coverImageAlt || null,
-      ...learningData(parsed.data)
-    }
-  });
-  await replaceQuiz(prisma, existing.id, parsed.data.quizQuestions);
-  return context.json({ message: 'Story updated' });
+      await prisma.post.update({
+        where: { id: existing.id },
+        data: {
+          title: parsed.data.title,
+          content: parsed.data.content,
+          contentFormat: parsed.data.contentFormat,
+          excerpt: parsed.data.excerpt,
+          tags: parsed.data.tags,
+          coverImageUrl: parsed.data.coverImageUrl || null,
+          coverImageAlt: parsed.data.coverImageAlt || null,
+          ...learningData(parsed.data)
+        }
+      });
+      await replaceQuiz(prisma, existing.id, parsed.data.quizQuestions);
+      return context.json({ message: 'Story updated' });
+    },
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
 blogRouter.post('/drafts', async (context) => {
@@ -182,33 +164,47 @@ blogRouter.post('/drafts', async (context) => {
     ...learningData(parsed.data)
   };
 
-  if (parsed.data.id) {
-    const result = await prisma.post.updateMany({
-      where: { id: parsed.data.id, authorId: userId, published: false },
-      data
-    });
-    if (!result.count) return context.json({ error: 'Draft not found.' }, 404);
-    const draft = await prisma.post.findUnique({
-      where: { id: parsed.data.id },
-      select: { id: true, updatedAt: true }
-    });
-    await replaceQuiz(prisma, parsed.data.id, parsed.data.quizQuestions);
-    return context.json({ draft });
-  }
+  return prisma.$transaction(
+    async (prisma) => {
+      if (parsed.data.id) {
+        const result = await prisma.post.updateMany({
+          where: {
+            id: parsed.data.id,
+            authorId: userId,
+            published: false,
+            updatedAt: parsed.data.expectedUpdatedAt
+          },
+          data
+        });
+        if (!result.count)
+          return context.json(
+            { error: 'This draft changed or was removed. Save a copy before reloading.' },
+            409
+          );
+        const draft = await prisma.post.findUnique({
+          where: { id: parsed.data.id },
+          select: { id: true, updatedAt: true }
+        });
+        await replaceQuiz(prisma, parsed.data.id, parsed.data.quizQuestions);
+        return context.json({ draft });
+      }
 
-  const id = crypto.randomUUID();
-  const draft = await prisma.post.create({
-    data: {
-      id,
-      slug: `draft-${id.replace(/-/g, '')}`,
-      ...data,
-      published: false,
-      authorId: userId
+      const id = crypto.randomUUID();
+      const draft = await prisma.post.create({
+        data: {
+          id,
+          slug: `draft-${id.replace(/-/g, '')}`,
+          ...data,
+          published: false,
+          authorId: userId
+        },
+        select: { id: true, updatedAt: true }
+      });
+      await replaceQuiz(prisma, draft.id, parsed.data.quizQuestions);
+      return context.json({ draft }, 201);
     },
-    select: { id: true, updatedAt: true }
-  });
-  await replaceQuiz(prisma, draft.id, parsed.data.quizQuestions);
-  return context.json({ draft }, 201);
+    { timeout: 15000 }
+  );
 });
 
 blogRouter.get('/drafts/:id', async (context) => {
@@ -235,6 +231,7 @@ blogRouter.get('/drafts/:id', async (context) => {
       seriesId: true,
       seriesOrder: true,
       quizQuestions: {
+        where: { archived: false },
         orderBy: { position: 'asc' },
         select: { question: true, options: true, correctIndex: true, explanation: true }
       },
@@ -304,21 +301,17 @@ blogRouter.post('/:id/publish', async (context) => {
   const prisma = db(context);
   const post = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: false },
-    select: { id: true, title: true, content: true }
+    select: { id: true, title: true, content: true, updatedAt: true }
   });
   if (!post) return context.json({ error: 'Draft not found.' }, 404);
-  if (post.title.trim().length < 3 || post.content.trim().length < 20) {
+  if (!canPublish(post)) {
     return context.json({ error: 'Add a clear title and at least a few sentences before publishing.' }, 400);
   }
 
-  const current = await prisma.post.findUnique({ where: { id: post.id }, select: { slug: true } });
-  if (current?.slug.startsWith('draft-')) {
-    await prisma.post.update({
-      where: { id: post.id },
-      data: { slug: createStorySlug(post.title, post.id) }
-    });
-  }
-  const updated = await publishDraft(prisma, post.id, userId);
+  const body = await context.req.json().catch(() => null);
+  if (body?.expectedUpdatedAt && body.expectedUpdatedAt !== post.updatedAt.toISOString())
+    return context.json({ error: 'Draft changed. Reload before publishing.' }, 409);
+  const updated = await publishDraft(prisma, post.id, userId, false, post.updatedAt);
   if (!updated) return context.json({ error: 'Draft not found.' }, 404);
   return context.json(updated);
 });
@@ -348,6 +341,7 @@ blogRouter.get('/manage/:id', async (context) => {
       seriesId: true,
       seriesOrder: true,
       quizQuestions: {
+        where: { archived: false },
         orderBy: { position: 'asc' },
         select: { question: true, options: true, correctIndex: true, explanation: true }
       },
@@ -367,47 +361,52 @@ blogRouter.post('/:id/edit', async (context) => {
   if (!userId) return context.json(unauthorized(), 401);
 
   const prisma = db(context);
-  const source = await prisma.post.findFirst({
-    where: { id: context.req.param('id'), authorId: userId, published: true }
-  });
-  if (!source) return context.json({ error: 'Published story not found.' }, 404);
+  return prisma.$transaction(
+    async (prisma) => {
+      const source = await prisma.post.findFirst({
+        where: { id: context.req.param('id'), authorId: userId, published: true }
+      });
+      if (!source) return context.json({ error: 'Published story not found.' }, 404);
 
-  const existing = await prisma.post.findUnique({
-    where: { sourcePostId: source.id },
-    select: { id: true }
-  });
-  if (existing) return context.json({ draft: existing });
+      const existing = await prisma.post.findUnique({
+        where: { sourcePostId: source.id },
+        select: { id: true }
+      });
+      if (existing) return context.json({ draft: existing });
 
-  const id = crypto.randomUUID();
-  const draft = await prisma.post.create({
-    data: {
-      id,
-      slug: `draft-${id.replace(/-/g, '')}`,
-      title: source.title,
-      content: source.content,
-      contentFormat: source.contentFormat,
-      excerpt: source.excerpt,
-      tags: source.tags,
-      coverImageUrl: source.coverImageUrl,
-      coverImageAlt: source.coverImageAlt,
-      learningOutcomes: source.learningOutcomes,
-      prerequisites: source.prerequisites,
-      difficulty: source.difficulty,
-      references: source.references,
-      lastReviewedAt: source.lastReviewedAt,
-      seriesId: source.seriesId,
-      seriesOrder: source.seriesOrder,
-      authorId: userId,
-      sourcePostId: source.id
+      const id = crypto.randomUUID();
+      const draft = await prisma.post.create({
+        data: {
+          id,
+          slug: `draft-${id.replace(/-/g, '')}`,
+          title: source.title,
+          content: source.content,
+          contentFormat: source.contentFormat,
+          excerpt: source.excerpt,
+          tags: source.tags,
+          coverImageUrl: source.coverImageUrl,
+          coverImageAlt: source.coverImageAlt,
+          learningOutcomes: source.learningOutcomes,
+          prerequisites: source.prerequisites,
+          difficulty: source.difficulty,
+          references: source.references,
+          lastReviewedAt: source.lastReviewedAt,
+          seriesId: source.seriesId,
+          seriesOrder: source.seriesOrder,
+          authorId: userId,
+          sourcePostId: source.id
+        },
+        select: { id: true }
+      });
+      const questions = await prisma.quizQuestion.findMany({
+        where: { postId: source.id, archived: false },
+        orderBy: { position: 'asc' }
+      });
+      await replaceQuiz(prisma, draft.id, questions);
+      return context.json({ draft }, 201);
     },
-    select: { id: true }
-  });
-  const questions = await prisma.quizQuestion.findMany({
-    where: { postId: source.id },
-    orderBy: { position: 'asc' }
-  });
-  await replaceQuiz(prisma, draft.id, questions);
-  return context.json({ draft }, 201);
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
 blogRouter.post('/:id/duplicate', async (context) => {
@@ -415,40 +414,45 @@ blogRouter.post('/:id/duplicate', async (context) => {
   if (!userId) return context.json(unauthorized(), 401);
 
   const prisma = db(context);
-  const source = await prisma.post.findFirst({
-    where: { id: context.req.param('id'), authorId: userId }
-  });
-  if (!source) return context.json({ error: 'Story not found.' }, 404);
+  return prisma.$transaction(
+    async (prisma) => {
+      const source = await prisma.post.findFirst({
+        where: { id: context.req.param('id'), authorId: userId }
+      });
+      if (!source) return context.json({ error: 'Story not found.' }, 404);
 
-  const id = crypto.randomUUID();
-  const draft = await prisma.post.create({
-    data: {
-      id,
-      slug: `draft-${id.replace(/-/g, '')}`,
-      title: `${source.title} (copy)`.slice(0, 160),
-      content: source.content,
-      contentFormat: source.contentFormat,
-      excerpt: source.excerpt,
-      tags: source.tags,
-      coverImageUrl: source.coverImageUrl,
-      coverImageAlt: source.coverImageAlt,
-      learningOutcomes: source.learningOutcomes,
-      prerequisites: source.prerequisites,
-      difficulty: source.difficulty,
-      references: source.references,
-      lastReviewedAt: source.lastReviewedAt,
-      seriesId: source.seriesId,
-      seriesOrder: source.seriesOrder,
-      authorId: userId
+      const id = crypto.randomUUID();
+      const draft = await prisma.post.create({
+        data: {
+          id,
+          slug: `draft-${id.replace(/-/g, '')}`,
+          title: `${source.title} (copy)`.slice(0, 160),
+          content: source.content,
+          contentFormat: source.contentFormat,
+          excerpt: source.excerpt,
+          tags: source.tags,
+          coverImageUrl: source.coverImageUrl,
+          coverImageAlt: source.coverImageAlt,
+          learningOutcomes: source.learningOutcomes,
+          prerequisites: source.prerequisites,
+          difficulty: source.difficulty,
+          references: source.references,
+          lastReviewedAt: source.lastReviewedAt,
+          seriesId: source.seriesId,
+          seriesOrder: source.seriesOrder,
+          authorId: userId
+        },
+        select: { id: true }
+      });
+      const questions = await prisma.quizQuestion.findMany({
+        where: { postId: source.id, archived: false },
+        orderBy: { position: 'asc' }
+      });
+      await replaceQuiz(prisma, draft.id, questions);
+      return context.json({ draft }, 201);
     },
-    select: { id: true }
-  });
-  const questions = await prisma.quizQuestion.findMany({
-    where: { postId: source.id },
-    orderBy: { position: 'asc' }
-  });
-  await replaceQuiz(prisma, draft.id, questions);
-  return context.json({ draft }, 201);
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
 blogRouter.post('/:id/unpublish', async (context) => {
@@ -456,16 +460,21 @@ blogRouter.post('/:id/unpublish', async (context) => {
   if (!userId) return context.json(unauthorized(), 401);
 
   const prisma = db(context);
-  const story = await prisma.post.findFirst({
-    where: { id: context.req.param('id'), authorId: userId, published: true }
-  });
-  if (!story) return context.json({ error: 'Published story not found.' }, 404);
-  await saveRevision(prisma, story);
-  await prisma.post.update({
-    where: { id: story.id },
-    data: { published: false, scheduledAt: null }
-  });
-  return context.json({ id: story.id, status: 'draft' });
+  return prisma.$transaction(
+    async (prisma) => {
+      const story = await prisma.post.findFirst({
+        where: { id: context.req.param('id'), authorId: userId, published: true }
+      });
+      if (!story) return context.json({ error: 'Published story not found.' }, 404);
+      await saveRevision(prisma, story);
+      await prisma.post.update({
+        where: { id: story.id },
+        data: { published: false, scheduledAt: null }
+      });
+      return context.json({ id: story.id, status: 'draft' });
+    },
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
 blogRouter.post('/:id/schedule', async (context) => {
@@ -482,21 +491,24 @@ blogRouter.post('/:id/schedule', async (context) => {
   const prisma = db(context);
   const story = await prisma.post.findFirst({
     where: { id: context.req.param('id'), authorId: userId, published: false },
-    select: { id: true, slug: true, title: true, content: true }
+    select: { id: true, slug: true, title: true, content: true, updatedAt: true }
   });
   if (!story) return context.json({ error: 'Draft not found.' }, 404);
-  if (story.title.trim().length < 3 || story.content.trim().length < 20) {
+  if (!canPublish(story)) {
     return context.json({ error: 'Complete the title and story before scheduling.' }, 400);
   }
 
+  if (parsed.data.expectedUpdatedAt && parsed.data.expectedUpdatedAt !== story.updatedAt.toISOString())
+    return context.json({ error: 'Draft changed. Reload before scheduling.' }, 409);
   await schedulePublication(context.env, scheduledAt.getTime());
-  await prisma.post.update({
-    where: { id: story.id },
+  const result = await prisma.post.updateMany({
+    where: { id: story.id, published: false, updatedAt: story.updatedAt },
     data: {
       slug: story.slug.startsWith('draft-') ? createStorySlug(story.title, story.id) : story.slug,
       scheduledAt
     }
   });
+  if (!result.count) return context.json({ error: 'Draft changed. Reload before scheduling.' }, 409);
   return context.json({ id: story.id, scheduledAt: scheduledAt.toISOString() });
 });
 
@@ -533,38 +545,56 @@ blogRouter.post('/:id/revisions/:revisionId/restore', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
   const prisma = db(context);
-  const story = await prisma.post.findFirst({
-    where: { id: context.req.param('id'), authorId: userId }
-  });
-  if (!story) return context.json({ error: 'Story not found.' }, 404);
-  const revision = await prisma.postRevision.findFirst({
-    where: { id: context.req.param('revisionId'), postId: story.id }
-  });
-  if (!revision) return context.json({ error: 'Revision not found.' }, 404);
+  return prisma.$transaction(
+    async (prisma) => {
+      const story = await prisma.post.findFirst({
+        where: { id: context.req.param('id'), authorId: userId }
+      });
+      if (!story) return context.json({ error: 'Story not found.' }, 404);
+      const revision = await prisma.postRevision.findFirst({
+        where: { id: context.req.param('revisionId'), postId: story.id }
+      });
+      if (!revision) return context.json({ error: 'Revision not found.' }, 404);
 
-  await saveRevision(prisma, story);
-  await prisma.post.update({
-    where: { id: story.id },
-    data: {
-      title: revision.title,
-      content: revision.content,
-      contentFormat: revision.contentFormat,
-      excerpt: revision.excerpt,
-      tags: revision.tags,
-      coverImageUrl: revision.coverImageUrl,
-      coverImageAlt: revision.coverImageAlt,
-      learningOutcomes: revision.learningOutcomes,
-      prerequisites: revision.prerequisites,
-      difficulty: revision.difficulty,
-      references: revision.references,
-      lastReviewedAt: revision.lastReviewedAt,
-      seriesId: revision.seriesId,
-      seriesOrder: revision.seriesOrder
-    }
-  });
-  return context.json({ id: story.id, restoredRevisionId: revision.id });
+      await saveRevision(prisma, story);
+      await prisma.post.update({
+        where: { id: story.id },
+        data: {
+          title: revision.title,
+          content: revision.content,
+          contentFormat: revision.contentFormat,
+          excerpt: revision.excerpt,
+          tags: revision.tags,
+          coverImageUrl: revision.coverImageUrl,
+          coverImageAlt: revision.coverImageAlt,
+          learningOutcomes: revision.learningOutcomes,
+          prerequisites: revision.prerequisites,
+          difficulty: revision.difficulty,
+          references: revision.references,
+          lastReviewedAt: revision.lastReviewedAt,
+          seriesId: revision.seriesId,
+          seriesOrder: revision.seriesOrder
+        }
+      });
+      if (Array.isArray(revision.quiz)) await replaceQuiz(prisma, story.id, revision.quiz as Question[]);
+      return context.json({ id: story.id, restoredRevisionId: revision.id });
+    },
+    { timeout: 15000, isolationLevel: 'Serializable' }
+  );
 });
 
+blogRouter.delete('/drafts/:id', async (c) => {
+  const authorId = c.get('userId');
+  if (!authorId) return c.json(unauthorized(), 401);
+  const version = new Date(c.req.query('version') || '');
+  if (!Number.isFinite(version.getTime()))
+    return c.json({ error: 'Reload the draft before discarding.' }, 400);
+  const result = await db(c).post.deleteMany({
+    where: { id: c.req.param('id'), authorId, published: false, updatedAt: version }
+  });
+  if (!result.count) return c.json({ error: 'Draft changed. Reload before discarding.' }, 409);
+  return c.body(null, 204);
+});
 blogRouter.delete('/:id', async (context) => {
   const userId = context.get('userId');
   if (!userId) return context.json(unauthorized(), 401);
@@ -618,6 +648,9 @@ blogRouter.get('/bulk', async (context) => {
             { title: { contains: search, mode: 'insensitive' } },
             { excerpt: { contains: search, mode: 'insensitive' } },
             { content: { contains: search, mode: 'insensitive' } },
+            { tags: { has: search } },
+            { series: { title: { contains: search, mode: 'insensitive' } } },
+            { author: { username: { contains: search, mode: 'insensitive' } } },
             { author: { name: { contains: search, mode: 'insensitive' } } }
           ]
         }
@@ -629,8 +662,8 @@ blogRouter.get('/bulk', async (context) => {
       where,
       orderBy:
         sort === 'popular'
-          ? [{ claps: { _count: 'desc' } }, { createdAt: 'desc' }]
-          : [{ createdAt: sort === 'oldest' ? 'asc' : 'desc' }, { id: 'desc' }],
+          ? [{ claps: { _count: 'desc' } }, { publishedAt: 'desc' }, { id: 'desc' }]
+          : [{ publishedAt: sort === 'oldest' ? 'asc' : 'desc' }, { id: 'desc' }],
       skip: (page - 1) * limit,
       take: limit,
       select: {
@@ -779,6 +812,7 @@ blogRouter.get('/:identifier', async (context) => {
       seriesOrder: true,
       series: { select: { id: true, slug: true, title: true } },
       quizQuestions: {
+        where: { archived: false },
         orderBy: { position: 'asc' },
         select: { id: true, question: true, options: true, position: true }
       },
