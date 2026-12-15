@@ -40,9 +40,19 @@ app.use(
   '/*',
   cors({
     origin: (origin, context) => {
-      const configuredOrigin = context.env.FRONTEND_URL;
+      const { FRONTEND_URL: configuredOrigin, CORS_ORIGINS: corsOrigins } = context.env as Bindings;
       if (!configuredOrigin) return origin;
-      if (origin === configuredOrigin || origin.startsWith('http://localhost:')) return origin;
+      const additionalOrigins = (corsOrigins || '')
+        .split(',')
+        .map((value) => value.trim())
+        .filter(Boolean);
+      if (origin === configuredOrigin || additionalOrigins.includes(origin)) return origin;
+      try {
+        const url = new URL(origin);
+        if (url.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(url.hostname)) return origin;
+      } catch {
+        return null;
+      }
       return null;
     },
     allowHeaders: ['Content-Type', 'Authorization'],

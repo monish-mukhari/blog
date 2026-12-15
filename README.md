@@ -152,6 +152,7 @@ Open `http://localhost:5173`.
 | `DATABASE_URL` | Cloudflare Worker | Pooled Neon PostgreSQL runtime URL            |
 | `JWT_SECRET`   | Cloudflare Worker | Secret used to sign and verify authentication tokens |
 | `FRONTEND_URL` | Cloudflare Worker | Deployed frontend origin used by CORS and canonical SEO URLs |
+| `CORS_ORIGINS` | Cloudflare Worker | Comma-separated additional browser origins allowed by CORS, including the portfolio |
 | `ERROR_MONITOR_URL` | Cloudflare Worker | Optional HTTPS webhook for structured production error events |
 | `ERROR_MONITOR_TOKEN` | Cloudflare Worker | Optional bearer token for the monitoring webhook |
 | `DIGEST_WEBHOOK_URL` | Cloudflare Worker | Optional email-service endpoint that receives due digest payloads |

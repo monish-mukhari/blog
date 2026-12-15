@@ -5,6 +5,7 @@ keep_vars = true
 
 [vars]
 FRONTEND_URL = "https://blogs-inkwell.vercel.app"
+CORS_ORIGINS = "https://monishmukhari.vercel.app,https://cv2-gamma.vercel.app"
 
 [triggers]
 crons = ["0 0 * * *"]
